@@ -238,6 +238,7 @@ async function markInvoicePaid(invoiceId: string) {
   const invoice = await Invoice.findById(invoiceId);
   if (!invoice) throw new BillingError("Invoice not found.", 404);
   if (invoice.status === "void") throw new BillingError("A void invoice cannot be paid.", 409);
+  if (invoice.status === "paid") throw new BillingError("This invoice is already paid.", 409);
   invoice.status = "paid";
   invoice.amountPaid = invoice.total;
   await invoice.save();
@@ -264,6 +265,9 @@ async function recoverDunningCase(caseId: string) {
   const invoice = await Invoice.findById(dunning.invoice);
   const subscription = await Subscription.findById(dunning.subscription);
   if (!invoice || !subscription) throw new BillingError("Billing record is incomplete.", 409);
+  if (invoice.status !== "open") {
+    throw new BillingError("Only open invoices can be retried.", 409);
+  }
   const previousAttempts = await Transaction.countDocuments({
     invoice: invoice._id,
     status: "failed",
@@ -444,7 +448,10 @@ export async function getOverview() {
   ] = await Promise.all([
     Subscription.find().populate("plan").lean(),
     Invoice.find().lean(),
-    Transaction.find({ status: "succeeded" }).lean(),
+    Transaction.find({ status: "succeeded" })
+      .populate("customer")
+      .populate("invoice")
+      .lean(),
     Customer.find().lean(),
     Plan.find().lean(),
     DunningCase.countDocuments({ status: { $in: ["open", "retry_scheduled"] } }),
