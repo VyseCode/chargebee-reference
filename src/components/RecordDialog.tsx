@@ -84,7 +84,7 @@ export function RecordDialog({
           .map((feature) => feature.trim())
           .filter(Boolean),
         color: values.color,
-        active: values.active === "on",
+        active: mode === "create" || values.active === "on",
       });
     } else if (resource === "subscriptions") {
       Object.assign(payload, {

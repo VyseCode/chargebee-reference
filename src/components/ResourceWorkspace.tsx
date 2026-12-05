@@ -51,7 +51,7 @@ type Props = {
 };
 
 const resourceActions: Record<ResourceKey, string[]> = {
-  subscriptions: ["change_plan", "pause", "resume", "cancel"],
+  subscriptions: ["change_plan", "pause", "resume", "cancel", "delete"],
   plans: ["edit", "delete"],
   customers: ["edit", "delete"],
   invoices: ["mark_paid", "void"],
@@ -148,7 +148,7 @@ function Avatar({ name, tone = "blue" }: { name: string; tone?: string }) {
 }
 
 export function StatusPill({ status }: { status: string }) {
-  const normalized = status.replaceAll("_", " ");
+  const normalized = String(status ?? "unknown").replaceAll("_", " ");
   return (
     <span className={`status-pill status-${status}`}>
       <span className="status-dot" />
@@ -219,7 +219,7 @@ function Menu({
                 onClick={(event) => {
                   event.stopPropagation();
                   setOpen(false);
-                  if (action === "edit") onEdit(record);
+                  if (action === "edit" || action === "change_plan") onEdit(record);
                   else onAction(record, action);
                 }}
               >

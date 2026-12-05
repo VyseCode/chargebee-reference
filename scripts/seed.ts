@@ -1,4 +1,4 @@
-import "dotenv/config";
+import dotenv from "dotenv";
 import { connectToDatabase } from "../src/lib/db";
 import { Coupon } from "../src/models/Coupon";
 import { Customer } from "../src/models/Customer";
@@ -7,6 +7,9 @@ import { Invoice } from "../src/models/Invoice";
 import { Plan } from "../src/models/Plan";
 import { Subscription } from "../src/models/Subscription";
 import { Transaction } from "../src/models/Transaction";
+
+dotenv.config({ path: ".env.local", quiet: true });
+dotenv.config({ quiet: true });
 
 const daysFromNow = (days: number) =>
   new Date(Date.now() + days * 24 * 60 * 60 * 1000);

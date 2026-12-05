@@ -265,6 +265,9 @@ async function recoverDunningCase(caseId: string) {
   const invoice = await Invoice.findById(dunning.invoice);
   const subscription = await Subscription.findById(dunning.subscription);
   if (!invoice || !subscription) throw new BillingError("Billing record is incomplete.", 409);
+  if (subscription.status === "canceled") {
+    throw new BillingError("Canceled subscriptions cannot be retried.", 409);
+  }
   if (invoice.status !== "open") {
     throw new BillingError("Only open invoices can be retried.", 409);
   }
@@ -324,12 +327,17 @@ export async function updateResource(resource: string, id: string, input: unknow
     case "subscriptions": {
       const subscription = await Subscription.findById(id);
       if (!subscription) throw new BillingError("Subscription not found.", 404);
+      let canceled = false;
       if (action === "pause") subscription.status = "paused";
       else if (action === "resume") {
         if (subscription.status === "canceled") throw new BillingError("Canceled subscriptions cannot be resumed.", 409);
         subscription.status = "active";
         subscription.nextBillingAt = nowPlusDays(30);
-      } else if (action === "cancel") subscription.status = "canceled";
+      } else if (action === "cancel") {
+        subscription.status = "canceled";
+        subscription.dunningStatus = "none";
+        canceled = true;
+      }
       else if (action === "change_plan") {
         const planCode = typeof body.planCode === "string" ? body.planCode : "";
         const seats = Number(body.seats ?? subscription.seats);
@@ -345,6 +353,18 @@ export async function updateResource(resource: string, id: string, input: unknow
         throw new BillingError("Choose a supported subscription action.", 422);
       }
       await subscription.save();
+      if (canceled) {
+        await DunningCase.updateMany(
+          { subscription: subscription._id, status: { $in: ["open", "retry_scheduled"] } },
+          {
+            $set: {
+              status: "exhausted",
+              nextRetryAt: null,
+              reason: "Subscription canceled",
+            },
+          },
+        );
+      }
       return serialize(subscription);
     }
     case "invoices": {
@@ -374,6 +394,10 @@ export async function updateResource(resource: string, id: string, input: unknow
         const dunning = await DunningCase.findById(id);
         if (!dunning) throw new BillingError("Dunning case not found.", 404);
         if (dunning.status === "recovered") throw new BillingError("Recovered cases cannot be rescheduled.", 409);
+        const subscription = await Subscription.findById(dunning.subscription);
+        if (!subscription || subscription.status === "canceled") {
+          throw new BillingError("Canceled subscriptions cannot be retried.", 409);
+        }
         dunning.status = "retry_scheduled";
         dunning.attemptCount += 1;
         dunning.nextRetryAt = nowPlusDays(1);
@@ -403,27 +427,46 @@ export async function deleteResource(resource: string, id: string) {
   await connectToDatabase();
   switch (resource) {
     case "customers": {
-      const linked = await Subscription.exists({ customer: id });
-      if (linked) throw new BillingError("This customer has billing history and cannot be removed.", 409);
+      const [hasSubscription, hasInvoice, hasTransaction, hasDunning] =
+        await Promise.all([
+          Subscription.exists({ customer: id }),
+          Invoice.exists({ customer: id }),
+          Transaction.exists({ customer: id }),
+          DunningCase.exists({ customer: id }),
+        ]);
+      if (hasSubscription || hasInvoice || hasTransaction || hasDunning) {
+        throw new BillingError("This customer has billing history and cannot be removed.", 409);
+      }
       const result = await Customer.findByIdAndDelete(id);
       if (!result) throw new BillingError("Customer not found.", 404);
       return { deleted: true };
     }
     case "plans": {
-      const linked = await Subscription.exists({ plan: id, status: { $in: ["active", "trialing", "past_due", "paused"] } });
+      const linked = await Subscription.exists({ plan: id });
       if (linked) throw new BillingError("A plan with linked subscriptions cannot be removed.", 409);
       const result = await Plan.findByIdAndDelete(id);
       if (!result) throw new BillingError("Plan not found.", 404);
       return { deleted: true };
     }
     case "subscriptions": {
+      const hasBillingHistory = await Invoice.exists({ subscription: id });
+      const hasDunningCase = await DunningCase.exists({ subscription: id });
+      if (hasBillingHistory || hasDunningCase) {
+        throw new BillingError(
+          "A subscription with billing history cannot be removed. Cancel it instead.",
+          409,
+        );
+      }
       const result = await Subscription.findByIdAndDelete(id);
       if (!result) throw new BillingError("Subscription not found.", 404);
       return { deleted: true };
     }
     case "coupons": {
-      const result = await Coupon.findByIdAndDelete(id);
-      if (!result) throw new BillingError("Coupon not found.", 404);
+      const coupon = await Coupon.findById(id);
+      if (!coupon) throw new BillingError("Coupon not found.", 404);
+      const linked = await Subscription.exists({ couponCode: coupon.code });
+      if (linked) throw new BillingError("A coupon used by a subscription cannot be removed.", 409);
+      await coupon.deleteOne();
       return { deleted: true };
     }
     default:
