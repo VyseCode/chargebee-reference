@@ -8,7 +8,6 @@ type CachedConnection = {
 };
 
 declare global {
-  // eslint-disable-next-line no-var
   var chargebeeMongo: CachedConnection | undefined;
 }
 
